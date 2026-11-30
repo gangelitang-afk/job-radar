@@ -1,0 +1,21 @@
+# Personal workspace data & databases (never commit private resumes or trackers)
+job_radar_data/
+*.db
+*.db-wal
+*.db-shm
+*.pdf
+*.docx
+profile.json
+companies.json
+judgments.json
+nominations.json
+pipeline_tracker.json
+latest_delta.json
+job_radar_report_*.md
+job_radar_dashboard.html
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/

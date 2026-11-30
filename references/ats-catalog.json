@@ -1,0 +1,110 @@
+{
+  "description": "Verified public read-only official career portal presets for quick onboarding. All endpoints are anonymous public APIs.",
+  "companies": {
+    "字节跳动": {
+      "tier": 1,
+      "entry": "https://jobs.bytedance.com/experienced",
+      "adapter": "feishu",
+      "base": "https://jobs.bytedance.com",
+      "path": "society",
+      "url_path": "experienced",
+      "portal_type": 2
+    },
+    "腾讯": {
+      "tier": 1,
+      "entry": "https://careers.tencent.com/search.html",
+      "adapter": "tencent"
+    },
+    "大疆": {
+      "tier": 1,
+      "entry": "https://careers.dji.com/zh-CN/",
+      "adapter": "dji"
+    },
+    "网易": {
+      "tier": 1,
+      "entry": "https://hr.163.com/job-list.html",
+      "adapter": "netease"
+    },
+    "京东": {
+      "tier": 1,
+      "entry": "https://zhaopin.jd.com/web/job/job_info_list/3",
+      "adapter": "jd"
+    },
+    "小米": {
+      "tier": 1,
+      "entry": "https://hr.xiaomi.com/website/opportunities.html",
+      "adapter": "xiaomi"
+    },
+    "影石": {
+      "tier": 1,
+      "entry": "https://www.insta360.com/cn/jobs",
+      "adapter": "feishu",
+      "base": "https://arashivision.jobs.feishu.cn",
+      "path": "social",
+      "portal_type": 6
+    },
+    "DeepSeek": {
+      "tier": 1,
+      "entry": "https://talent.deepseek.com/",
+      "adapter": "deepseek"
+    },
+    "MiniMax": {
+      "tier": 2,
+      "entry": "https://vrfi1sk8a0.jobs.feishu.cn/index",
+      "adapter": "feishu",
+      "base": "https://vrfi1sk8a0.jobs.feishu.cn",
+      "path": "index",
+      "portal_type": 6,
+      "delay": 0.4
+    },
+    "零一万物": {
+      "tier": 2,
+      "entry": "https://01ai.jobs.feishu.cn/social",
+      "adapter": "feishu",
+      "base": "https://01ai.jobs.feishu.cn",
+      "path": "social",
+      "portal_type": 6
+    },
+    "智元机器人": {
+      "tier": 2,
+      "entry": "https://agibot.jobs.feishu.cn/social",
+      "adapter": "feishu",
+      "base": "https://agibot.jobs.feishu.cn",
+      "path": "social",
+      "portal_type": 6
+    },
+    "宇树科技": {
+      "tier": 2,
+      "entry": "https://www.unitree.com/cn/position/",
+      "adapter": "unitree"
+    },
+    "比亚迪": {
+      "tier": 2,
+      "entry": "https://job.byd.com/",
+      "adapter": "byd"
+    },
+    "华为": {
+      "tier": 2,
+      "entry": "https://career.huawei.com/cn/social-recruitment-job-list",
+      "adapter": "huawei"
+    },
+    "Anthropic": {
+      "tier": 1,
+      "entry": "https://boards.greenhouse.io/anthropic",
+      "adapter": "greenhouse",
+      "board_token": "anthropic"
+    },
+    "Stripe": {
+      "tier": 1,
+      "entry": "https://boards.greenhouse.io/stripe",
+      "adapter": "greenhouse",
+      "board_token": "stripe"
+    },
+    "OpenAI": {
+      "tier": 1,
+      "entry": "https://jobs.ashbyhq.com/openai",
+      "adapter": "ashby",
+      "slug": "openai"
+    }
+  }
+}

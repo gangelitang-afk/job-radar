@@ -1,0 +1,47 @@
+{
+  "companies": {
+    "字节跳动": {
+      "tier": 1,
+      "entry": "https://jobs.bytedance.com/experienced",
+      "adapter": "feishu",
+      "base": "https://jobs.bytedance.com",
+      "path": "society",
+      "url_path": "experienced",
+      "portal_type": 2
+    },
+    "腾讯": {
+      "tier": 1,
+      "entry": "https://careers.tencent.com/search.html",
+      "adapter": "tencent"
+    },
+    "大疆": {
+      "tier": 1,
+      "entry": "https://careers.dji.com/zh-CN/",
+      "adapter": "dji"
+    },
+    "网易": {
+      "tier": 1,
+      "entry": "https://hr.163.com/job-list.html",
+      "adapter": "netease"
+    },
+    "DeepSeek": {
+      "tier": 1,
+      "entry": "https://talent.deepseek.com/",
+      "adapter": "deepseek"
+    },
+    "智元机器人": {
+      "tier": 2,
+      "entry": "https://agibot.jobs.feishu.cn/social",
+      "adapter": "feishu",
+      "base": "https://agibot.jobs.feishu.cn",
+      "path": "social",
+      "portal_type": 6
+    },
+    "Anthropic": {
+      "tier": 1,
+      "entry": "https://boards.greenhouse.io/anthropic",
+      "adapter": "greenhouse",
+      "board_token": "anthropic"
+    }
+  }
+}
