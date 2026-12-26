@@ -226,11 +226,16 @@ class RadarStore:
                     ),
                 )
             else:
-                final_desc = desc if len(desc) >= len(old["description"] or "") else old["description"]
-                final_req = req if len(req) >= len(old["requirement"] or "") else old["requirement"]
-                if old["content_hash"] != chash and (
-                    len(desc) >= len(old["description"] or "") or len(req) >= len(old["requirement"] or "")
-                ):
+                # Keep absent fields, but accept genuine shorter edits and hash what we store.
+                final_desc = desc or old["description"]
+                final_req = req or old["requirement"]
+                chash = content_digest({
+                    "description": final_desc, "requirement": final_req,
+                    "title": job.get("title") or old["title"],
+                    "locations": locs or json.loads(old["locations_json"] or "[]"),
+                    "level": job.get("level") or old["level_raw"],
+                })
+                if old["content_hash"] != chash:
                     changed.append(jkey)
                 self.conn.execute(
                     """

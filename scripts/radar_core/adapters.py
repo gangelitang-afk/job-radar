@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import html
 import http.cookiejar
+import http.client
 import json
 import re
 import ssl
@@ -19,6 +20,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
+from .config import PORTAL_ID, portal_config
 from .health import (
     AUTH_FAILED,
     NO_RESULTS,
@@ -92,9 +94,6 @@ class HttpSession:
                     return resp.read().decode("utf-8", "replace"), resp.geturl()
             except urllib.error.HTTPError as exc:
                 last_exc = exc
-                if exc.code == 429 and attempt < retries - 1:
-                    time.sleep(1.5 * (2 ** attempt))
-                    continue
                 if exc.code in (400, 401, 403, 404, 405, 429):
                     raise
             except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
@@ -226,117 +225,281 @@ def fetch_ashby(company: str, slug: str) -> tuple[SourceOutcome, list[dict[str, 
 # CN Generic & Official Career Site Adapters
 # ---------------------------------------------------------------------------
 
-def fetch_feishu(
-    company: str,
-    base: str,
-    path: str,
-    keywords: list[str],
-    portal_type: int = 6,
-    max_pages_per_kw: int = 6,
-    delay: float = 0.15,
-    url_path: str | None = None,
-) -> tuple[SourceOutcome, list[dict[str, Any]]]:
-    """Fetch public Feishu / ByteDance ATSX career portal with 429 exponential backoff."""
-    s = HttpSession()
-    pub_path = (url_path or path).strip("/")
-    entry = f"{base.rstrip('/')}/{pub_path}"
-    s.request(entry, headers={"Accept": "text/html"})
-    csrf_raw, _ = s.request(
-        f"{base.rstrip('/')}/api/v1/csrf/token",
-        json_body={},
-        headers={"website-path": path.strip("/"), "Referer": entry},
-    )
-    csrf_obj = json.loads(csrf_raw)
-    token = (csrf_obj.get("data") or {}).get("token")
-    if not token:
-        raise ValueError("飞书招聘 CSRF token 缺失")
+def _public_json(raw: str) -> dict[str, Any]:
+    try:
+        obj = json.loads(raw.lstrip("\ufeff"))
+    except json.JSONDecodeError:
+        if re.search(r"captcha|验证码|安全验证|登录|sign in|access denied", raw, re.I):
+            raise ValueError("no-auth: public access check") from None
+        raise
+    if not isinstance(obj, dict):
+        raise ValueError("JSON 结构异常")
+    status = str(obj.get("code", obj.get("Code", obj.get("status", "")))).lower()
+    msg = str(obj.get("message") or obj.get("msg") or obj.get("Message") or "")
+    if status == "429" or re.search(r"too many requests|访问频繁|限流", msg, re.I):
+        raise ValueError("429 rate-limited")
+    if (status in {"401", "403", "no-auth", "illegal-visit", "unauthorized", "captcha"}
+            or obj.get("necromancer") or obj.get("needLogin") or obj.get("captcha")
+            or re.search(r"登录|验证码|captcha|forbidden|unauthorized|安全验证", msg, re.I)):
+        raise ValueError("no-auth: restricted public response")
+    if obj.get("success") is False or status not in ("", "0", "200", "ok", "success", "true"):
+        raise ValueError("JSON 业务状态异常")
+    return obj
 
-    headers = {
-        "website-path": path.strip("/"),
-        "x-csrf-token": token,
-        "Portal-Channel": "saas-career",
-        "Portal-Platform": "pc",
-        "Referer": entry,
-        "Origin": base.rstrip("/"),
+
+def _pick(row, *keys):
+    for key in keys:
+        value = row.get(key)
+        if value or (isinstance(value, int) and not isinstance(value, bool)):
+            return value
+    return None
+
+
+def _text(value):
+    if isinstance(value, dict):
+        return _text(_pick(value, "name", "Name", "cityName", "address", "label", "text"))
+    if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        return plain(str(value))
+    return ""
+
+
+def _names(value):
+    values = value if isinstance(value, list) else [value]
+    return list(dict.fromkeys(filter(None, map(_text, values))))
+
+
+def _date(value):
+    value = _text(value)
+    if value.isdigit():
+        try:
+            ts = int(value)
+            if ts < 1_000_000_000:
+                return ""
+            return time.strftime("%Y-%m-%d", time.localtime(ts / 1000 if ts >= 10**11 else ts))
+        except (ValueError, OverflowError, OSError):
+            return ""
+    return value[:10] if re.match(r"^\d{4}[-/]\d{2}[-/]\d{2}", value) else ""
+
+
+def _job(row, kind, entry):
+    if not isinstance(row, dict):
+        raise ValueError("invalid record")
+    if ((kind == "feishu" and str(row.get("channel_online_status")) == "0")
+            or (kind == "beisen" and row.get("CategoryId") is not None and str(row["CategoryId"]) != "1")
+            or (kind == "moka" and str(row.get("status", "open")).lower() in {"closed", "offline"})):
+        return None
+    ident = _pick(row, "jobUnionId", "JobAdId", "id", "Id", "jobId", "job_id", "positionId")
+    jid = str(ident).strip() if type(ident) in (str, int) else ""
+    title = _text(_pick(row, "title", "JobAdName", "name", "jobName", "positionName", "jobTitle"))
+    if not jid or not title:
+        raise ValueError("missing id or title")
+    detail_id = urllib.parse.quote(jid, safe="")
+    link = {
+        "meituan": f"https://zhaopin.meituan.com/web/position/detail?jobUnionId={detail_id}",
+        "feishu": f"{entry}/position/{detail_id}/detail",
+        "beisen": entry,
+        "moka": f"{entry}#/job/{detail_id}",
+    }[kind]
+    desc = _text(_pick(row, "description", "jobDuty", "Duty", "jobDescription", "responsibility"))
+    req = _text(_pick(row, "requirement", "jobRequirement", "Require", "jobRequirements", "qualification"))
+    if kind == "moka" and not req:
+        parts = re.split(r"任职要求\s*[：:]", desc, maxsplit=1)
+        if len(parts) == 2:
+            desc, req = map(str.strip, parts)
+    published = _date(_pick(row, "firstPostTime", "publish_time", "publishedAt", "publishTime", "PublishDate"))
+    return {
+        "id": jid, "title": title, "url": link,
+        "description": desc, "requirement": req,
+        "locations": _names(_pick(row, "city_list", "cityList", "LocNames", "locations",
+                                  "city_info", "cityName", "workCity", "location")),
+        "department": " / ".join(_names(_pick(row, "department", "job_category", "OrgName", "departmentName"))),
+        "experience": _text(_pick(row, "YearsOfWorking", "workYear", "workExperience")),
+        "published": published or _date(_pick(row, "refreshTime", "ChangeDate", "updatedAt")),
+        "posted_date_true": bool(published),
     }
-    jobs: dict[str, dict[str, Any]] = {}
-    partial = False
-    totals: dict[str, int] = {}
 
-    for kw in keywords:
+
+def _page(obj, kind):
+    data = obj.get("data", obj.get("Data", obj))
+    lists = {"meituan": ("list", "jobList", "records", "rows"),
+             "feishu": ("job_post_list", "jobPostList"),
+             "beisen": ("List", "Rows", "JobAdList", "Items", "list"),
+             "moka": ("jobs", "list", "jobList")}
+    if isinstance(data, list):
+        rows, data = data, {}
+    elif isinstance(data, dict):
+        rows = next((data[k] for k in lists[kind] if k in data), None)
+    else:
+        rows = None
+    if not isinstance(rows, list):
+        raise ValueError("职位列表结构异常")
+    total = None
+    for container in (data.get("page"), data.get("jobStats"), data, obj):
+        if isinstance(container, dict):
+            total = _pick(container, "totalCount", "total", "Count", "Total", "count", "TotalCount")
+            if total is not None:
+                if not re.fullmatch(r"[0-9]+", str(total)):
+                    raise ValueError("分页总量异常")
+                total = int(total)
+                break
+    more = data.get("has_more", data.get("hasMore"))
+    if more is not None and not isinstance(more, bool):
+        raise ValueError("分页标志异常")
+    return rows, total, more
+
+
+def _collect(company, kind, entry, keywords, page_size, limit, delay, request_page):
+    """Advance by raw rows, deduplicate by ID, never retire unseen jobs on incomplete runs."""
+    jobs = {}
+    issues = set()
+    calls = 0
+    for keyword in dict.fromkeys(keywords or [""]):
         offset = 0
-        seen: set[str] = set()
-        pages = 0
-        while pages < max_pages_per_kw:
-            payload = {
-                "keyword": kw,
-                "limit": 20,
-                "offset": offset,
-                "portal_type": portal_type,
-                "job_category_id_list": [],
-                "location_code_list": [],
-                "subject_id_list": [],
-                "recruitment_id_list": [],
-            }
-            raw, _ = s.request(f"{base.rstrip('/')}/api/v1/search/job/posts", json_body=payload, headers=headers)
-            d = json.loads(raw)
-            if d.get("code") != 0:
-                raise ValueError(f"飞书招聘接口异常 code={d.get('code')}")
-            data = d.get("data") or {}
-            rows = data.get("job_post_list") or []
-            total = int(data.get("count") or 0)
-            totals[kw] = total
+        seen = set()
+        expected = None
+        for index in range(limit):
+            try:
+                if calls:
+                    time.sleep(delay)
+                calls += 1
+                raw, _ = request_page(keyword, index, offset, page_size)
+                rows, total, more = _page(_public_json(raw), kind)
+            except (ValueError, OSError, http.client.HTTPException) as exc:
+                if not jobs:
+                    raise
+                issues.add(classify_exception(exc))
+                return SourceOutcome(company, PARTIAL, f"{kind} 查询中断", len(jobs),
+                                     error=", ".join(sorted(issues)), adapter=kind), list(jobs.values())
+            if total is not None:
+                if expected is not None and total != expected:
+                    issues.add("total changed")
+                expected = total
             if not rows:
+                if more or (expected is not None and offset < expected):
+                    issues.add("early empty page")
                 break
-            for j in rows:
-                jid = str(j["id"])
-                if jid in seen:
+            before = len(seen)
+            duplicates = 0
+            for row in rows:
+                try:
+                    job = _job(row, kind, entry)
+                except ValueError:
+                    issues.add("invalid row")
                     continue
-                seen.add(jid)
-                if j.get("channel_online_status") == 0:
-                    continue
-                city_info = j.get("city_info") or {}
-                city_list = j.get("city_list") or []
-                locs = [c.get("name", "") for c in city_list if isinstance(c, dict) and c.get("name")]
-                if not locs and isinstance(city_info, dict) and city_info.get("name"):
-                    locs = [city_info["name"]]
-                pub_raw = j.get("publish_time")
-                pub_str = ""
-                pub_true = False
-                if isinstance(pub_raw, (int, float)) and pub_raw > 1_000_000_000:
-                    ts = pub_raw / 1000.0 if pub_raw > 10_000_000_000 else pub_raw
-                    pub_str = time.strftime("%Y-%m-%d", time.localtime(ts))
-                    pub_true = True
-                elif isinstance(pub_raw, str) and pub_raw.strip():
-                    pub_str = pub_raw.strip()
-                    pub_true = True
-                dept = ""
-                if isinstance(j.get("job_category"), dict):
-                    dept = j["job_category"].get("name") or ""
-                jobs[jid] = {
-                    "id": jid,
-                    "title": j.get("title") or "",
-                    "department": dept,
-                    "description": plain(j.get("description")),
-                    "requirement": plain(j.get("requirement")),
-                    "locations": locs,
-                    "published": pub_str,
-                    "posted_date_true": pub_true,
-                    "url": f"{entry}/position/{jid}/detail",
-                }
+                if job:
+                    duplicates += int(job["id"] in seen)
+                    seen.add(job["id"])
+                    jobs.setdefault(job["id"], job)
             offset += len(rows)
-            pages += 1
-            if offset >= total:
+            if duplicates and expected is not None and offset >= expected:
+                issues.add("overlapping rows")
+            if index and len(seen) == before:
+                issues.add("repeated page")
                 break
-            time.sleep(delay)
-        if offset < totals.get(kw, 0):
-            partial = True
+            if expected is not None and offset >= expected:
+                if more or offset > expected:
+                    issues.add("inconsistent total")
+                break
+            if more is False:
+                if expected is not None and offset < expected:
+                    issues.add("early end")
+                break
+            if expected is None and not more and len(rows) < page_size:
+                break
+        else:
+            issues.add("page limit")
+    state = PARTIAL if issues else (OK if jobs else NO_RESULTS)
+    if "invalid row" in issues and not jobs:
+        state = SCHEMA_DRIFT
+    return SourceOutcome(company, state, f"{kind} 公开职位查询 {calls} 页", len(jobs),
+                         error=", ".join(sorted(issues)), adapter=kind), list(jobs.values())
 
-    state = PARTIAL if partial else (OK if jobs else NO_RESULTS)
-    scope = f"飞书/ATSX 门户 {len(keywords)} 关键词查询（命中：{', '.join(f'{k}:{v}' for k, v in totals.items())}）"
-    if partial:
-        scope += f"；单词上限{max_pages_per_kw}页"
-    return SourceOutcome(company=company, state=state, scope=scope, raw_count=len(jobs), adapter="feishu"), list(jobs.values())
+
+def fetch_meituan(company, keywords, max_pages_per_kw=6, delay=0.3):
+    session = HttpSession()
+    base = "https://zhaopin.meituan.com"
+    entry = base + "/web/social"
+
+    def query(kw, index, offset, size):
+        return session.request(base + "/api/official/job/getJobList", json_body={
+            "page": {"pageNo": index + 1, "pageSize": size}, "keywords": kw,
+            "jobType": [{"code": "3", "subCode": []}], "cityList": [], "department": [],
+            "jfJgList": [], "typeCode": [], "specialCode": [],
+        }, headers={"Referer": entry})
+
+    return _collect(company, "meituan", entry, keywords, 20, max_pages_per_kw, delay, query)
+
+
+def fetch_moka(company, org_id, site_id, keywords, entry=None, max_pages_per_kw=6, delay=0.3):
+    session = HttpSession()
+    entry = entry or f"https://app.mokahr.com/social-recruitment/{org_id}/{site_id}"
+
+    def query(kw, index, offset, size):
+        return session.request("https://app.mokahr.com/api/outer/ats-apply/website/jobs/v2",
+                               json_body={"orgId": org_id, "siteId": str(site_id), "keyword": kw,
+                                          "limit": size, "offset": offset, "needStat": True, "locale": "zh-CN"},
+                               headers={"Referer": entry})
+
+    return _collect(company, "moka", entry, keywords, 20, max_pages_per_kw, delay, query)
+
+
+def _landing(session, entry):
+    page, final = session.request(entry, headers={"Accept": "text/html"})
+    if (urllib.parse.urlsplit(final).netloc != urllib.parse.urlsplit(entry).netloc
+            or re.search(r"/(login|captcha|signin)(/|$)", urllib.parse.urlsplit(final).path, re.I)
+            or re.search(r"<title>[^<]*(登录|验证码|captcha|sign in|安全验证)", page, re.I)):
+        raise ValueError("no-auth: public portal unavailable")
+    return page
+
+
+def fetch_feishu(company, base, path, keywords, portal_type=6, max_pages_per_kw=6, delay=0.3, url_path=None):
+    session = HttpSession()
+    base = base.rstrip("/")
+    entry = base + "/" + (url_path or path).strip("/")
+    _landing(session, entry)
+    headers = {"website-path": path.strip("/"), "Referer": entry}
+    raw, _ = session.request(base + "/api/v1/csrf/token", json_body={}, headers=headers.copy())
+    data = _public_json(raw).get("data")
+    token = data.get("token") if isinstance(data, dict) else None
+    if not isinstance(token, str) or not token:
+        raise ValueError("飞书招聘匿名会话不可用")
+    headers.update({"x-csrf-token": token, "Portal-Channel": "saas-career",
+                    "Portal-Platform": "pc", "Origin": base})
+
+    def query(kw, index, offset, size):
+        return session.request(base + "/api/v1/search/job/posts", headers=headers, json_body={
+            "keyword": kw, "limit": size, "offset": offset, "portal_type": portal_type,
+            "job_category_id_list": [], "location_code_list": [], "subject_id_list": [],
+            "recruitment_id_list": [],
+        })
+
+    return _collect(company, "feishu", entry, keywords, 20, max_pages_per_kw, delay, query)
+
+
+def fetch_beisen(company, base_url, keywords, *, portal_id=None, fetch_all=False,
+                 max_pages_per_kw=20, delay=0.3, entry=None):
+    session = HttpSession()
+    base = base_url.rstrip("/")
+    if not entry or not entry.startswith(base + "/"):
+        entry = base + "/social/jobs"
+    if not portal_id and not fetch_all:
+        match = PORTAL_ID.search(html.unescape(_landing(session, entry)))
+        if not match:
+            raise ValueError("北森 PortalId 未找到")
+        portal_id = match[1]
+
+    def query(kw, index, offset, size):
+        payload = {"PageIndex": index, "PageSize": size, "KeyWords": kw,
+                   "SpecialType": 0, "BusinessType": 1}
+        if portal_id:
+            payload["PortalId"] = portal_id
+        else:
+            payload["Category"] = ["1"]
+        return session.request(base + "/api/JobAd/GetJobAdPageList", json_body=payload,
+                               headers={"Referer": entry})
+
+    return _collect(company, "beisen", entry, [""] if fetch_all else keywords,
+                    100 if fetch_all else 20, max_pages_per_kw, delay, query)
 
 
 def fetch_dji(company: str, keywords: list[str]) -> tuple[SourceOutcome, list[dict[str, Any]]]:
@@ -637,79 +800,6 @@ def fetch_xiaomi(company: str, keywords: list[str], max_pages_per_kw: int = 3) -
     return SourceOutcome(company=company, state=state, scope=scope, raw_count=len(jobs), adapter="xiaomi"), list(jobs.values())
 
 
-def fetch_beisen(
-    company: str,
-    base_url: str,
-    keywords: list[str],
-    *,
-    portal_id: str | None = None,
-    fetch_all: bool = False,
-) -> tuple[SourceOutcome, list[dict[str, Any]]]:
-    s = HttpSession()
-    base = base_url.rstrip("/")
-    pid = portal_id
-    if not pid and not fetch_all:
-        page_html, _ = s.request(base + "/social/jobs", headers={"Accept": "text/html"})
-        m = re.search(r'"PortalId":"([^"]+)"', page_html)
-        if not m:
-            raise ValueError("北森 PortalId 未找到")
-        pid = m.group(1)
-
-    jobs: dict[str, dict[str, Any]] = {}
-    totals: dict[str, int] = {}
-    query_kws = [""] if fetch_all else keywords
-    for kw in query_kws:
-        index = 0
-        received = 0
-        while index < 20:
-            payload: dict[str, Any] = {
-                "PageIndex": index,
-                "PageSize": 100 if fetch_all else 20,
-                "KeyWords": kw,
-                "SpecialType": 0,
-                "BusinessType": 1,
-            }
-            if pid:
-                payload["PortalId"] = pid
-            else:
-                payload["Category"] = ["1"]
-            raw, _ = s.request(base + "/api/JobAd/GetJobAdPageList", json_body=payload, headers={"Referer": base + "/"})
-            d = json.loads(raw)
-            if d.get("Code") != 200 or not isinstance(d.get("Data"), list):
-                raise ValueError(f"北森列表返回异常 Code={d.get('Code')}")
-            rows = d["Data"]
-            total = int(d.get("Count") or len(rows))
-            totals[kw or "ALL"] = total
-            if not rows:
-                break
-            received += len(rows)
-            for j in rows:
-                if not fetch_all and j.get("CategoryId") is not None and str(j.get("CategoryId")) != "1":
-                    continue
-                jid = str(j.get("JobAdId") or j.get("Id"))
-                locs = j.get("LocNames") or []
-                if isinstance(locs, str):
-                    locs = [locs]
-                jobs[jid] = {
-                    "id": jid,
-                    "title": j.get("JobAdName") or "",
-                    "department": j.get("OrgName") or "",
-                    "description": plain(j.get("Duty")),
-                    "requirement": plain(j.get("Require")),
-                    "locations": locs,
-                    "experience": j.get("YearsOfWorking") or "",
-                    "published": str(j.get("ChangeDate") or "")[:10],
-                    "url": base + "/social/jobs",
-                }
-            if received >= total or len(rows) < payload["PageSize"]:
-                break
-            index += 1
-            time.sleep(0.15)
-    state = OK if jobs else NO_RESULTS
-    scope = f"北森社招分页（命中：{', '.join(f'{k}:{v}' for k, v in totals.items())}）"
-    return SourceOutcome(company=company, state=state, scope=scope, raw_count=len(jobs), adapter="beisen"), list(jobs.values())
-
-
 def fetch_byd(company: str, keywords: list[str]) -> tuple[SourceOutcome, list[dict[str, Any]]]:
     s = HttpSession()
     jobs: dict[str, dict[str, Any]] = {}
@@ -931,6 +1021,16 @@ def fetch_company(
 ) -> tuple[SourceOutcome, list[dict[str, Any]]]:
     kind = str(cfg.get("adapter") or "probe").lower()
     try:
+        try:
+            cfg = portal_config(cfg)
+        except (TypeError, AttributeError, OverflowError, ValueError):
+            return SourceOutcome(company, SKIPPED_UNCONFIGURED, "请核对门户地址、站点 ID 和分页参数", adapter=kind), []
+        kind = cfg["adapter"]
+        if kind == "meituan":
+            return fetch_meituan(company, keywords, cfg["max_pages_per_kw"], cfg["delay"])
+        if kind == "moka":
+            return fetch_moka(company, cfg["org_id"], cfg["site_id"], keywords,
+                              cfg["entry"], cfg["max_pages_per_kw"], cfg["delay"])
         if kind == "greenhouse":
             return fetch_greenhouse(company, cfg["board_token"])
         if kind == "lever":
@@ -964,7 +1064,8 @@ def fetch_company(
                 cfg["base_url"],
                 keywords,
                 portal_id=cfg.get("portal_id"),
-                fetch_all=bool(cfg.get("fetch_all", False)),
+                fetch_all=cfg.get("fetch_all", False), entry=cfg.get("entry"),
+                max_pages_per_kw=cfg["max_pages_per_kw"], delay=cfg["delay"],
             )
         if kind == "byd":
             return fetch_byd(company, keywords)

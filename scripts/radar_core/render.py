@@ -1,6 +1,7 @@
 """Render nominations bundle, Four-Quadrant Markdown report, and self-contained HTML dashboard."""
 from __future__ import annotations
 
+import html
 import json
 from datetime import datetime
 from pathlib import Path
@@ -332,7 +333,7 @@ comps.forEach(c => { const o = document.createElement('option'); o.value = c; o.
 
 // Render health list
 document.getElementById('health').innerHTML = `<table><thead><tr><th>公司</th><th>状态</th><th>原/相关</th></tr></thead><tbody>` +
-  DATA.coverage.map(c => `<tr><td>${c.company}</td><td>${c.status}</td><td>${c.total}/${c.related}</td></tr>`).join('') +
+  DATA.coverage.map(c => `<tr><td>${esc(c.company)}</td><td>${esc(c.status)}</td><td>${c.total}/${c.related}</td></tr>`).join('') +
   `</tbody></table>`;
 
 // Render inline SVG scatter plot
@@ -355,7 +356,7 @@ document.getElementById('health').innerHTML = `<table><thead><tr><th>公司</th>
     const fill = colors[r.quadrant] || '#9ca3af';
     const rad = r.reviewed ? 5 : 3.2;
     const op = r.reviewed ? 0.9 : 0.45;
-    parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad}" fill="${fill}" fill-opacity="${op}"><title>${r.company} · ${r.title} (意愿${r.a}/胜率${r.b})</title></circle>`);
+    parts.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${rad}" fill="${fill}" fill-opacity="${op}"><title>${esc(r.company)} · ${esc(r.title)} (意愿${r.a}/胜率${r.b})</title></circle>`);
   });
   svg.innerHTML = parts.join('');
 })();
@@ -374,7 +375,7 @@ function renderTable() {
   const tbody = document.getElementById('tbody');
   tbody.innerHTML = rows.map((r, i) => `
     <tr class="row-click" onclick="document.getElementById('d_${i}').classList.toggle('open')">
-      <td><strong>${esc(r.company)}</strong> · <a href="${esc(r.url)}" target="_blank" onclick="event.stopPropagation()">${esc(r.title)}</a></td>
+      <td><strong>${esc(r.company)}</strong> · <a href="${esc(/^https?:[/][/]/i.test(r.url) ? r.url : '#')}" target="_blank" onclick="event.stopPropagation()">${esc(r.title)}</a></td>
       <td>${esc(r.city || '待核实')}</td>
       <td>${r.a}</td>
       <td>${r.b}</td>
@@ -458,7 +459,7 @@ def render_html_dashboard(
         "records": records,
         "coverage": coverage,
     }
-    html_out = _HTML_TEMPLATE.replace("__TITLE__", payload["title"]).replace(
+    html_out = _HTML_TEMPLATE.replace("__TITLE__", html.escape(payload["title"])).replace(
         "__PAYLOAD__", json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c")
     )
     out = data_dir / "job_radar_dashboard.html"

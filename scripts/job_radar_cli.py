@@ -235,25 +235,25 @@ def cmd_report(args: argparse.Namespace) -> None:
         scored, signals = score_all_jobs(jobs, judgments, ws.profile, ws.companies)
         scored_map = {x["job_key"]: x for x in scored}
 
-        today_prefix = run_at[:10]
-        delta_summary: dict[str, list] = {"added": [], "changed": [], "missing": []}
-        delta_summary["added"] = [
-            x for x in scored
-            if x["related"] and not x["dismissed"] and str(x.get("first_seen") or "").startswith(today_prefix)
-        ]
-        delta_summary["added"].sort(key=lambda x: (-x["willingness"], -x["resume_fit"], x["company"]))
-        delta_summary["missing"] = [
-            j for j in all_jobs_map.values()
-            if j.get("status") == "missing_needs_confirmation"
-            and is_direction_relevant(j["title"], ws.profile)
-            and not is_hard_excluded(j["title"], ws.profile)
-        ]
+        delta_summary = {"added": [], "changed": [], "missing": []}
         delta_path = ws.data_dir / "latest_delta.json"
-        if delta_path.exists():
-            raw_delta = json.loads(delta_path.read_text(encoding="utf-8"))
-            delta_summary["changed"] = [
-                scored_map[k] for k in raw_delta.get("changed", []) if k in scored_map and scored_map[k]["related"]
-            ]
+        if latest and delta_path.exists():
+            raw_delta = json.loads(delta_path.read_text(encoding="utf-8-sig"))
+            if raw_delta.get("run_id") == latest["id"]:
+                for category in ("added", "changed"):
+                    delta_summary[category] = [
+                        scored_map[k] for k in raw_delta.get(category, [])
+                        if k in scored_map and scored_map[k]["related"] and not scored_map[k]["dismissed"]
+                    ]
+                delta_summary["added"].sort(key=lambda x: (-x["willingness"], -x["resume_fit"], x["company"]))
+                for key in raw_delta.get("missing", []):
+                    j = all_jobs_map.get(key)
+                    if j and not j["dismissed"] and is_direction_relevant(j["title"], ws.profile) and not is_hard_excluded(j["title"], ws.profile):
+                        delta_summary["missing"].append(j)
+        for signal in signals.values():
+            signal["new_this_run"] = 0
+        for job in delta_summary["added"]:
+            signals[job["company"]]["new_this_run"] += 1
 
         source_runs = store.latest_source_runs()
         last_ok = store.last_success_by_company()

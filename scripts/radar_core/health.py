@@ -85,7 +85,7 @@ class SourceOutcome:
 def classify_exception(exc: Exception) -> str:
     """Map an adapter exception to a typed health state."""
     msg = f"{type(exc).__name__}: {exc}".lower()
-    if "429" in msg or "too many requests" in msg or "rate" in msg:
+    if "429" in msg or "too many requests" in msg or "rate-limit" in msg:
         return RATE_LIMITED
     if "401" in msg or "403" in msg or "no-auth" in msg or "illegal-visit" in msg or "会话" in msg:
         return AUTH_FAILED
@@ -104,6 +104,7 @@ def classify_exception(exc: Exception) -> str:
     if (
         "urlerror" in msg
         or "connection" in msg
+        or "incompleteread" in msg
         or "dns" in msg
         or "getaddrinfo" in msg
         or "404" in msg

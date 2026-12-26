@@ -8,6 +8,8 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from .config import MOKA_PATH, PORTAL_ID, portal_config
+
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -15,6 +17,9 @@ UA = (
 
 
 def _fetch_html(url: str, timeout: int = 12) -> tuple[str, str]:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
+        raise ValueError("Expected a public HTTP(S) career URL")
     ctx = ssl.create_default_context()
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html, */*"})
     with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
@@ -23,10 +28,31 @@ def _fetch_html(url: str, timeout: int = 12) -> tuple[str, str]:
 
 def detect_from_url_and_html(url: str, final_url: str, html_text: str) -> dict[str, Any]:
     """Infer ATS type and ready-to-use companies.json config from URL + public HTML."""
-    corpus = f"{url}\n{final_url}\n{html_text[:80000]}"
+    corpus = f"{final_url}\n{url}\n{html_text[:80000]}"
     parsed = urllib.parse.urlparse(final_url or url)
-    host = parsed.netloc.lower()
+    host = parsed.hostname or ""
+    if parsed.scheme not in ("http", "https") or not host or parsed.username is not None:
+        raise ValueError("Expected a public HTTP(S) career URL")
     base = f"{parsed.scheme}://{parsed.netloc}"
+
+    if re.search(r"/(?:login|captcha|signin)(?:/|$)", parsed.path, re.I) or re.search(
+            r"<title>[^<]*(?:登录|验证码|captcha|sign in|安全验证)", html_text, re.I):
+        return {"detected": "auth-gated", "confidence": "high",
+                "config": {"entry": url, "adapter": "probe"}, "note": "Access check required. Stop."}
+
+    if host == "zhaopin.meituan.com":
+        return {"detected": "meituan", "confidence": "high",
+                "config": {"adapter": "meituan", "entry": "https://zhaopin.meituan.com/web/social"},
+                "note": "Meituan public social recruitment."}
+    if host == "app.mokahr.com":
+        moka_entry = final_url or url
+    else:
+        link = re.search(r'https://app\.mokahr\.com/(?:m/)?(?:social-recruitment|apply)/[\w-]+/\d+\b', html_text)
+        moka_entry = link[0] if link else ""
+    if moka_entry and MOKA_PATH.match(urllib.parse.urlsplit(moka_entry).path):
+        return {"detected": "moka", "confidence": "high",
+                "config": portal_config({"entry": moka_entry, "adapter": "moka"}),
+                "note": "MokaHR public listings only. Restricted responses stop the search."}
 
     # 1. Greenhouse
     m = re.search(r"https?://(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([a-zA-Z0-9_-]+)", corpus, re.I)
@@ -76,7 +102,10 @@ def detect_from_url_and_html(url: str, final_url: str, html_text: str) -> dict[s
 
     # 4. Feishu / ByteDance ATSX
     m_feishu = re.search(r"(https?://[a-zA-Z0-9.-]+\.jobs\.feishu\.cn)/([a-zA-Z0-9_-]+)", corpus, re.I)
-    if m_feishu:
+    if not m_feishu and (host == "jobs.feishu.cn" or "atsx" in html_text.lower()
+                         or "/api/v1/search/job/posts" in html_text):
+        m_feishu = re.match(r"(https://[\w.-]+)/([\w-]+)", final_url or url)
+    if m_feishu and m_feishu[2] not in ("s", "api", "static", "referral", "login", "captcha") and host != "jobs.bytedance.com":
         fbase, fpath = m_feishu.group(1), m_feishu.group(2)
         return {
             "detected": "feishu",
@@ -90,7 +119,7 @@ def detect_from_url_and_html(url: str, final_url: str, html_text: str) -> dict[s
             },
             "note": f"Detected Feishu ATSX portal `{fbase}/{fpath}` (portal_type=6 by default).",
         }
-    if "jobs.bytedance.com" in host:
+    if host == "jobs.bytedance.com":
         return {
             "detected": "feishu",
             "confidence": "high",
@@ -106,15 +135,15 @@ def detect_from_url_and_html(url: str, final_url: str, html_text: str) -> dict[s
         }
 
     # 5. Beisen / zhiye.com
-    m_beisen = re.search(r"(https?://[a-zA-Z0-9.-]+\.zhiye\.com)", corpus, re.I)
-    if m_beisen or ("PortalId" in html_text and "GetJobAdPageList" in html_text):
+    m_beisen = re.search(r"(https?://[a-zA-Z0-9.-]+\.zhiye\.com)(?=[/?#\s\x22\x27<>]|$)", corpus, re.I)
+    if m_beisen or (PORTAL_ID.search(html_text) and "GetJobAdPageList" in html_text):
         b_base = m_beisen.group(1) if m_beisen else base
         cfg: dict[str, Any] = {
             "entry": final_url or url,
             "adapter": "beisen",
             "base_url": b_base,
         }
-        pid_m = re.search(r'"PortalId"\s*:\s*"([^"]+)"', html_text)
+        pid_m = PORTAL_ID.search(html_text)
         if pid_m:
             cfg["portal_id"] = pid_m.group(1)
         return {
@@ -139,25 +168,13 @@ def detect_from_url_and_html(url: str, final_url: str, html_text: str) -> dict[s
         "talent.baidu.com": ("baidu", "Detected Baidu portal (may require browser session -> auth-failed)."),
     }
     for hkey, (adapter, note) in known_hosts.items():
-        if hkey in host:
+        if hkey == host:
             return {
                 "detected": adapter,
                 "confidence": "high",
                 "config": {"entry": final_url or url, "adapter": adapter},
                 "note": note,
             }
-
-    # 7. Moka (detected for visibility, flagged as probe until siteId/orgId is verified)
-    m_moka = re.search(r"https?://app\.mokahr\.com/(?:social-recruitment|apply)/([a-zA-Z0-9_-]+)/(\d+)", corpus, re.I)
-    if m_moka or "mokahr.com" in corpus:
-        org = m_moka.group(1) if m_moka else "unknown"
-        site_id = m_moka.group(2) if m_moka else "unknown"
-        return {
-            "detected": "moka-unconfigured",
-            "confidence": "medium",
-            "config": {"entry": final_url or url, "adapter": "probe"},
-            "note": f"Detected MokaHR portal (org={org}, siteId={site_id}). Kept as `probe` until public endpoint is confirmed.",
-        }
 
     return {
         "detected": "unknown",
@@ -182,4 +199,7 @@ def probe_company_ats(url: str, *, fetch_html: bool = True, timeout: int = 12) -
     res["final_url"] = final_url
     if fetch_error:
         res["fetch_error"] = fetch_error
+        if re.search(r"HTTP Error (401|403|429)", fetch_error):
+            res.update(detected="restricted", config={"adapter": "probe", "entry": url},
+                       note="Restricted public page. No automatic queries.")
     return res

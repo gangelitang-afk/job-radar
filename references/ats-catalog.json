@@ -1,5 +1,5 @@
 {
-  "description": "Verified public read-only official career portal presets for quick onboarding. All endpoints are anonymous public APIs.",
+  "description": "Public career entry points. Portal paths and anonymous access can change. Check doctor after each fetch.",
   "companies": {
     "字节跳动": {
       "tier": 1,
@@ -105,6 +105,53 @@
       "entry": "https://jobs.ashbyhq.com/openai",
       "adapter": "ashby",
       "slug": "openai"
+    },
+    "美团": {
+      "tier": 1,
+      "entry": "https://zhaopin.meituan.com/web/social",
+      "adapter": "meituan"
+    },
+    "小鹏汽车": {
+      "tier": 2,
+      "entry": "https://xiaopeng.jobs.feishu.cn/index",
+      "adapter": "feishu",
+      "base": "https://xiaopeng.jobs.feishu.cn",
+      "path": "index",
+      "portal_type": 6
+    },
+    "蔚来": {
+      "tier": 2,
+      "entry": "https://nio.jobs.feishu.cn/campus",
+      "adapter": "feishu",
+      "base": "https://nio.jobs.feishu.cn",
+      "path": "campus",
+      "portal_type": 6,
+      "scope": "campus only"
+    },
+    "理想汽车": {
+      "tier": 2,
+      "entry": "https://www.lixiang.com/employ/social/list",
+      "adapter": "probe"
+    },
+    "追觅": {
+      "tier": 2,
+      "entry": "https://dreame.zhiye.com/jobs",
+      "adapter": "beisen",
+      "base_url": "https://dreame.zhiye.com"
+    },
+    "SHEIN": {
+      "tier": 2,
+      "entry": "https://app.mokahr.com/social-recruitment/shein/2933",
+      "adapter": "moka",
+      "org_id": "shein",
+      "site_id": "2933"
+    },
+    "宁德时代": {
+      "tier": 2,
+      "entry": "https://app.mokahr.com/social-recruitment/catlhr/98098",
+      "adapter": "moka",
+      "org_id": "catlhr",
+      "site_id": "98098"
     }
   }
 }

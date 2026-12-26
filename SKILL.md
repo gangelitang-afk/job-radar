@@ -56,7 +56,7 @@ Read [references/ats-discovery-guide.md](./references/ats-discovery-guide.md) an
    ```bash
    python scripts/job_radar_cli.py --data-dir ./job_radar_data init --presets 字节跳动 腾讯 大疆 网易 DeepSeek
    ```
-3. For any additional company, auto-probe its official career URL to detect Greenhouse, Lever, Ashby, Feishu/ATSX, Beisen, or direct portals and append to `companies.json`:
+3. For any additional company, auto-probe its official career URL to detect Greenhouse, Lever, Ashby, Feishu/ATSX, Beisen, MokaHR, Meituan, or other direct portals and append to `companies.json`:
    ```bash
    python scripts/job_radar_cli.py --data-dir ./job_radar_data probe-ats \
      --url "https://boards.greenhouse.io/acme" --company "Acme" --tier 1 --add
@@ -72,7 +72,7 @@ Run the 3-leg human-AI loop:
    python scripts/job_radar_cli.py --data-dir ./job_radar_data doctor
    ```
    - Inspect `doctor` output: distinguish `ok`, `no-results`, `partial`, `rate-limited`, `auth-failed`, `schema-drift`, and `skipped-unconfigured`.
-   - Re-run transient `rate-limited` or `timeout` sources with `--only <company> --workers 1`.
+   - Respect access controls. After any rate limit expires, recheck transient failures with `--only <company> --workers 1`.
 2. **Export Boilerplate-Stripped Nominations & Run Host-AI Semantic Judge (Leg 2)**:
    ```bash
    python scripts/job_radar_cli.py --data-dir ./job_radar_data nominate --limit 35 --unreviewed
