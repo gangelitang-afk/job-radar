@@ -190,7 +190,7 @@ class RadarStore:
             desc = str(job.get("description") or "").strip()
             req = str(job.get("requirement") or "").strip()
             pub = str(job.get("published") or job.get("updated") or "").strip()
-            pub_true = 1 if job.get("posted_date_true") else 0
+            pub_true = int(bool(pub and job.get("posted_date_true")))
             chash = content_digest(job)
 
             old = existing.get(jkey)
@@ -226,6 +226,9 @@ class RadarStore:
                     ),
                 )
             else:
+                # An update timestamp must never masquerade as a publication date.
+                if old["posted_date_true"] and not pub_true:
+                    pub = old["published_at"]
                 # Keep absent fields, but accept genuine shorter edits and hash what we store.
                 final_desc = desc or old["description"]
                 final_req = req or old["requirement"]

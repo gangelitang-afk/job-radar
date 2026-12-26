@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.error import HTTPError
 
 OK = "ok"
 NO_RESULTS = "no-results"
@@ -84,6 +85,14 @@ class SourceOutcome:
 
 def classify_exception(exc: Exception) -> str:
     """Map an adapter exception to a typed health state."""
+    if isinstance(exc, HTTPError):
+        if exc.code in (408, 504):
+            return TIMEOUT
+        if exc.code == 429:
+            return RATE_LIMITED
+        if exc.code in (401, 403):
+            return AUTH_FAILED
+        return UNREACHABLE if exc.code in (404, 405) or exc.code >= 500 else ERROR
     msg = f"{type(exc).__name__}: {exc}".lower()
     if "429" in msg or "too many requests" in msg or "rate-limit" in msg:
         return RATE_LIMITED

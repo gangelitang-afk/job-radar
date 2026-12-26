@@ -119,7 +119,7 @@ def fetch_greenhouse(company: str, board_token: str) -> tuple[SourceOutcome, lis
         jid = str(j.get("id") or "")
         loc = (j.get("location") or {}).get("name") or ""
         depts = [d.get("name", "") for d in (j.get("departments") or []) if isinstance(d, dict) and d.get("name")]
-        pub = str(j.get("updated_at") or j.get("first_published") or "")[:10]
+        pub = str(j.get("first_published") or j.get("updated_at") or "")[:10]
         jobs.append(
             {
                 "id": jid,
@@ -336,14 +336,18 @@ def _page(obj, kind):
     total = None
     for container in (data.get("page"), data.get("jobStats"), data, obj):
         if isinstance(container, dict):
-            total = _pick(container, "totalCount", "total", "Count", "Total", "count", "TotalCount")
+            total = next((container[k] for k in ("totalCount", "total", "Count", "Total", "count", "TotalCount")
+                          if k in container and container[k] is not None), None)
             if total is not None:
                 if not re.fullmatch(r"[0-9]+", str(total)):
                     raise ValueError("分页总量异常")
                 total = int(total)
                 break
-    more = data.get("has_more", data.get("hasMore"))
-    if more is not None and not isinstance(more, bool):
+    flags = [container[key] for container in (data.get("page"), data.get("jobStats"), data, obj)
+             if isinstance(container, dict) for key in ("has_more", "hasMore")
+             if key in container and container[key] is not None]
+    more = flags[0] if flags else None
+    if any(type(flag) is not bool or flag != more for flag in flags):
         raise ValueError("分页标志异常")
     return rows, total, more
 
@@ -357,6 +361,7 @@ def _collect(company, kind, entry, keywords, page_size, limit, delay, request_pa
         offset = 0
         seen = set()
         expected = None
+        promised = False
         for index in range(limit):
             try:
                 if calls:
@@ -375,9 +380,10 @@ def _collect(company, kind, entry, keywords, page_size, limit, delay, request_pa
                     issues.add("total changed")
                 expected = total
             if not rows:
-                if more or (expected is not None and offset < expected):
+                if promised or more or (expected is not None and offset < expected):
                     issues.add("early empty page")
                 break
+            promised = more is True
             before = len(seen)
             duplicates = 0
             for row in rows:
@@ -391,7 +397,7 @@ def _collect(company, kind, entry, keywords, page_size, limit, delay, request_pa
                     seen.add(job["id"])
                     jobs.setdefault(job["id"], job)
             offset += len(rows)
-            if duplicates and expected is not None and offset >= expected:
+            if duplicates:
                 issues.add("overlapping rows")
             if index and len(seen) == before:
                 issues.add("repeated page")
@@ -772,6 +778,7 @@ def fetch_xiaomi(company: str, keywords: list[str], max_pages_per_kw: int = 3) -
             rows = d["list"]
             if not rows:
                 break
+            promised = more is True
             before = len(seen)
             for j in rows:
                 jid = str(j["id"])

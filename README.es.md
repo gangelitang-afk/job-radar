@@ -2,7 +2,7 @@
 
 # job-radar · Un radar para elegir a qué ofertas presentarte
 
-¿Te atrae el puesto? ¿Encaja tu experiencia con lo que pide la empresa? job-radar puntúa cada aspecto por separado, de 0 a 100. El umbral inicial de 75 puntos en cada eje permite distinguir cuatro grupos de ofertas — prioritarias, ambiciosas, alternativas y de baja prioridad. Las puntuaciones orientan la búsqueda y no predicen la probabilidad de contratación.
+¿Te atrae el puesto? ¿Encaja tu experiencia con lo que pide la empresa? job-radar puntúa cada aspecto por separado, de 0 a 100. El umbral inicial de 75 puntos en cada eje permite distinguir entre ofertas prioritarias, aspiracionales, alternativas y de baja prioridad. Las puntuaciones orientan la búsqueda y no predicen la probabilidad de contratación.
 
 ## Instalación
 

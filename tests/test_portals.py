@@ -171,3 +171,48 @@ def test_invalid_urls_and_restricted_probe():
         probe_company_ats("file:///example.invalid/fixture", fetch_html=False)
     url = "https://app.mokahr.com/social-recruitment/demo/123"
     assert detect_from_url_and_html(url, url, "<title>登录</title>")["config"]["adapter"] == "probe"
+
+
+@pytest.mark.parametrize("status,expected", [(408, "timeout"), (429, "rate-limited"),
+                                               (503, "unreachable"), (504, "timeout")])
+def test_http_status(serve, status, expected):
+    serve(HTTPError("https://example.invalid", status, "mock", {}, None))
+    assert fetch()[0].state == expected
+
+
+def test_nested_more_requires_next_page(serve):
+    first = board({"id": 1, "title": "A"})
+    first["data"]["page"]["hasMore"] = True
+    calls = serve(first, board())
+    out, jobs = fetch()
+    assert len(calls) == 2 and out.state == "partial" and len(jobs) == 1
+
+
+def test_outer_more_and_list_payload(serve):
+    calls = serve({"data": [{"id": 0, "title": "A"}], "has_more": True},
+                  {"data": [{"id": 1, "title": "B"}], "has_more": False})
+    out, jobs = fetch()
+    assert len(calls) == len(jobs) == 2 and out.state == "ok"
+
+
+def test_early_overlap_and_missing_total(serve):
+    row = {"id": 0, "title": "A"}
+    serve(board(row, row, total=3), board({"id": 1, "title": "B"}, total=3))
+    out, jobs = fetch()
+    assert out.state == "partial" and len(jobs) == 2
+    serve(board(row, row))
+    assert fetch()[0].state == "partial"
+
+
+@pytest.mark.parametrize("flag", [0, "false", []])
+def test_invalid_nested_more(serve, flag):
+    page = board()
+    page["data"]["page"]["hasMore"] = flag
+    serve(page)
+    assert fetch()[0].state == "schema-drift"
+
+
+@pytest.mark.parametrize("total", [False, "", []])
+def test_malformed_total_is_not_zero(serve, total):
+    serve(board(total=total))
+    assert fetch()[0].state == "schema-drift"

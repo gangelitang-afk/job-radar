@@ -104,8 +104,8 @@ def test_readme_matrix(monkeypatch):
     parsed = []
     for cmd in ("init", "probe_ats", "fetch", "doctor", "nominate", "report", "apply_judgments", "search", "dismiss"):
         monkeypatch.setattr(cli, "cmd_" + cmd, lambda args: parsed.append(args.cmd))
-    for doc in docs[1:]:
-        lines = doc.read_text("utf-8").splitlines()
+    for doc in docs:
+        lines = doc.read_text("utf-8").replace("\\\n", " ").splitlines()
         assert lines[0] == nav
         parsed.clear()
         for line in lines:
@@ -114,3 +114,12 @@ def test_readme_matrix(monkeypatch):
                 cli.main()
         assert set(parsed) == {"init", "probe-ats", "fetch", "doctor", "nominate",
                                "apply-judgments", "report", "search", "dismiss"}
+
+
+def test_refresh_does_not_replace_posted_date(tmp_path):
+    with closing(RadarStore(tmp_path / "mock.db")) as db:
+        for date, actual in [("2026-01-01", True), ("2026-02-02", False)]:
+            db.upsert_company_jobs(db.create_run(), date, "Demo", [
+                dict(id="1", title="Analyst", published=date, posted_date_true=actual)
+            ], complete_coverage=True)
+        assert db.load_all_jobs()[0]["published_at"] == "2026-01-01"

@@ -2,7 +2,7 @@
 
 # job-radar · 応募先を見極める求人レーダー
 
-気になる求人と、経験を生かせる求人を別々に評価できます。志望度と職務経歴との一致度をそれぞれ100点満点で採点し、既定では75点を境に、本命・挑戦・併願・保留の4つに分類します。点数は応募の優先順位を考えるための目安です。採用確率を予測するものではありません。
+気になる求人と、経験を生かせる求人を別々に評価できます。志望度と、求人要件に対する職務経歴の適合度をそれぞれ100点満点で採点し、既定では75点を境に、本命・挑戦・併願・保留の4つに分類します。点数は応募の優先順位を考えるための目安です。採用確率を予測するものではありません。
 
 ## インストール
 
@@ -38,7 +38,7 @@ python scripts/job_radar_cli.py --data-dir ./job_radar_data doctor
 python scripts/job_radar_cli.py --data-dir ./job_radar_data nominate --limit 35 --unreviewed
 ```
 
-`probe-ats --offline` は URL だけで採用管理システムを判別します。`fetch` は Greenhouse、Lever、Ashby、飛書（ATSX）、北森、MokaHR、美団などの公開求人を照会します。`doctor` の `partial` は一部取得、`rate-limited` はアクセス制限です。どちらも募集終了を意味しません。
+`probe-ats --offline` は URL だけで採用管理システムを判別します。`fetch` は Greenhouse、Lever、Ashby、飛書（ATSX）、北森、MokaHR、美団などの公開求人を照会します。`doctor` の `partial` は一部取得、`rate-limited` はリクエスト数の制限です。どちらも募集終了を意味しません。
 
 同じ会社の求人に繰り返し現れる定型文を除いてから `nominations.json` を作ります。担当者やエージェントが[判定基準](./references/scoring-and-judge-rubric.md)に沿って確認し、結果を `judgments.json` に保存した場合に限り `apply-judgments` を実行します。`report` は判定前でも使えます。
 

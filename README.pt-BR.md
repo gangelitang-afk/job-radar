@@ -51,7 +51,7 @@ python scripts/job_radar_cli.py --data-dir ./job_radar_data dismiss "Demo::42" -
 
 O histórico no SQLite destaca novas vagas, mudanças na descrição e possíveis encerramentos. `report` gera um relatório em Markdown, um painel HTML que funciona offline e o arquivo `pipeline_tracker.json` para acompanhar as candidaturas. Em `dismiss`, substitua `Demo::42` pelo identificador da vaga que deseja ocultar. A interface e os relatórios estão principalmente em chinês.
 
-Os termos de busca são enviados aos portais das empresas. A consulta para ao encontrar uma exigência de login ou CAPTCHA. O programa não envia candidaturas. Mantenha o currículo e a pasta de trabalho fora do repositório público.
+Os termos de busca são enviados aos portais das empresas. A consulta é interrompida se o portal exigir login ou CAPTCHA. O programa não envia candidaturas. Mantenha o currículo e a pasta de trabalho fora do repositório público.
 
 ## Testes offline
 
